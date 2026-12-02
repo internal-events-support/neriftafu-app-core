@@ -2,10 +2,10 @@
 // installed when the app quits or when asked to, never while it is running and never as it starts.
 //
 // On Windows an installed copy is one the NSIS installer put there, and updates run that installer. On Linux it's the
-// AppImage, and an update swaps the file. A copy run from source, unpacked, or installed from a .deb doesn't update
-// itself.
+// AppImage, where an update swaps the file, or the .deb, where it installs the new .deb with dpkg after the system asks
+// for an administrator's password. A copy run from source or unpacked doesn't update itself.
 import { app } from 'electron';
-import { AppImageUpdater, NsisUpdater, type BaseUpdater } from 'electron-updater';
+import { AppImageUpdater, DebUpdater, NsisUpdater, RpmUpdater, type BaseUpdater } from 'electron-updater';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UpdateState } from '../shared/update';
@@ -40,8 +40,19 @@ function installedUpdater(): BaseUpdater | null {
     const exe = app.getPath('exe');
     return fs.existsSync(path.join(path.dirname(exe), `Uninstall ${path.basename(exe)}`)) ? new NsisUpdater() : null;
   }
-  if (isLinux) return process.env.APPIMAGE ? new AppImageUpdater() : null;
+  if (isLinux) {
+    if (process.env.APPIMAGE) return new AppImageUpdater();
+    // electron-builder notes in the package how it was packaged.
+    const type = packageType();
+    if (type === 'deb') return new DebUpdater();
+    if (type === 'rpm') return new RpmUpdater();
+  }
   return null;
+}
+
+/** "deb" or "rpm" for an app installed from one, else null. */
+export function packageType(): string | null {
+  try { return fs.readFileSync(path.join(process.resourcesPath, 'package-type'), 'utf8').trim() || null; } catch { return null; }
 }
 
 export class Updater {
@@ -102,7 +113,8 @@ export class Updater {
   /** The app is ending: have the update installed as soon as it has. */
   quit(open: boolean): void {
     if (!this.up || !this.s.ready || !(open || this.h.automatic())) return;
-    // An AppImage is swapped for the new one straight away, and started again only if asked.
+    // On Linux it's installed straight away (an AppImage swapped, a .deb installed after the password prompt), and the
+    // app is started again only if asked.
     if (!isWindows) { if (!this.up.install(true, open) && open) app.relaunch(); return; }
     const f = files();
     fs.rmSync(f.reopen, { force: true });
