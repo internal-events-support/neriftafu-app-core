@@ -20,13 +20,24 @@ What the neriftafu event apps share, so they look and work the same, on Windows 
 
 ## Using it in an app
 
+An app installs a tagged version:
+
 ```json
 "devDependencies": {
-  "@neriftafu/app-core": "file:../neriftafu-app-core"
+  "@neriftafu/app-core": "github:internal-events-support/neriftafu-app-core#v0.1.0"
 }
 ```
 
-Once this repository is on GitHub, apps will install a tagged version instead, such as `github:internal-events-support/neriftafu-app-core#v0.1.0`.
+npm writes it in the lockfile as an SSH address, but falls back to HTTPS, so CI needs no keys. To work on the core and an app together, clone them side by side and point the app at `file:../neriftafu-app-core` for a while, then put the tag back.
+
+## Releasing a version
+
+```bash
+npm version <patch|minor|major>
+git push --follow-tags
+```
+
+Then bump the tag in each app's `package.json` and run `npm install` there.
 
 The source is TypeScript, and the app's esbuild bundles it. In the app:
 
