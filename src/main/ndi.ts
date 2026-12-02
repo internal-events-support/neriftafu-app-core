@@ -38,19 +38,79 @@ export interface NdiSender {
   destroy(): void;
 }
 
+export interface ReceiverStats {
+  name: string;
+  connected: boolean;
+  frames: number;
+  width: number;
+  height: number;
+  /** As the source says it sends, e.g. 59.94. */
+  frameRate?: number;
+  /** As measured here; 0 once frames have stopped for a second. */
+  fps?: number;
+  /** Since the last video frame; -1 before the first. */
+  videoAgeMs?: number;
+  format?: 'BGRA' | 'BGRX' | 'UYVY' | '';
+  sampleRate?: number;
+  channels?: number;
+  /** Since the last audio; -1 before any. */
+  audioAgeMs?: number;
+  uptimeMs?: number;
+  dropped?: number;
+}
+
+export interface ReceivedAudio {
+  sampleRate: number;
+  channels: number;
+  samples: number;
+  /** Planar: all of channel 0, then channel 1, ... */
+  data: Float32Array;
+}
+
 export interface NdiReceiver {
-  read(): { width: number; height: number; format: 'BGRA' | 'BGRX'; data: ArrayBuffer } | null;
-  readInto?(buf: ArrayBuffer): { width: number; height: number; format: 'BGRA' | 'BGRX'; bytes: number; needed?: number } | null;
-  stats(): { connected: boolean; frames: number; width: number; height: number };
+  read(): { width: number; height: number; format: 'BGRA' | 'BGRX' | 'UYVY'; data: ArrayBuffer } | null;
+  readInto?(buf: ArrayBuffer): { width: number; height: number; format: 'BGRA' | 'BGRX' | 'UYVY'; bytes: number; needed?: number } | null;
+  /** With { audio: true }: the audio since the last call, up to a second of it. */
+  readAudio?(): ReceivedAudio | null;
+  /** With { audio: true }: each channel's peak (0..1) since the last call. */
+  levels?(): number[];
+  stats(): ReceiverStats;
   setTally(program: boolean, preview: boolean): void;
+  /** The source's own settings page, if it has one. */
+  webControl?(): string | null;
+  destroy(): void;
+}
+
+export interface ReceiverOptions {
+  /** NDI's low-bandwidth stream: a small proxy picture, for multiviewers and thumbnails. */
+  lowBandwidth?: boolean;
+  /** 'UYVY': frames without alpha arrive as UYVY, half the bytes of BGRA. */
+  format?: 'BGRA' | 'UYVY';
+  /** Keep the audio for readAudio() and levels(). */
+  audio?: boolean;
+  /** false: audio only. */
+  video?: boolean;
+  /** How this receiver shows on the source's side. */
+  name?: string;
+}
+
+export interface FoundSource {
+  name: string;
+  /** Where it is, e.g. 192.168.1.20:5961. */
+  address: string;
+}
+
+export interface NdiFinder {
+  sources(): string[];
+  list?(): FoundSource[];
   destroy(): void;
 }
 
 export interface Ndi {
   load(): { ok: boolean; version?: string; error?: string; path?: string };
   Sender: new (name: string, opts?: { idleMs?: number; groups?: string; slateWidth?: number; slateHeight?: number }) => NdiSender;
-  Receiver: new (name: string, opts?: { lowBandwidth?: boolean; format?: 'BGRA' | 'UYVY' }) => NdiReceiver;
-  Finder: new () => { sources(): string[]; destroy(): void };
+  Receiver: new (name: string, opts?: ReceiverOptions) => NdiReceiver;
+  Finder: new (opts?: { groups?: string; extraIps?: string; local?: boolean }) => NdiFinder;
 }
 
 /** The addon's file name in an app: build/Release/<this>. */

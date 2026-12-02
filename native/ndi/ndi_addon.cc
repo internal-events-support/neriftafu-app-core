@@ -306,7 +306,8 @@ class Sender : public Napi::ObjectWrap<Sender> {
       return false;
     }
     (void)bn; (void)bd;
-    a->stride = (info.Length() > 4 && info[4].IsNumber()) ? info[4].As<Napi::Number>().Int32Value() : DefaultStride(a->fourcc, a->w);
+    a->stride = (info.Length() > 4 && info[4].IsNumber()) ? info[4].As<Napi::Number>().Int32Value() : 0;
+    if (a->stride <= 0) a->stride = DefaultStride(a->fourcc, a->w);  // 0: rows packed
     a->need = FrameBytes(a->fourcc, a->w, a->h, a->stride);
     if (a->w <= 0 || a->h <= 0 || len < a->need) {
       Napi::RangeError::New(env, "buffer too small for frame").ThrowAsJavaScriptException();
@@ -704,13 +705,23 @@ class Finder : public Napi::ObjectWrap<Finder> {
   static Napi::Function Init(Napi::Env env) {
     return DefineClass(env, "Finder", {
       InstanceMethod("sources", &Finder::Sources),
+      InstanceMethod("list", &Finder::List),
       InstanceMethod("destroy", &Finder::Destroy),
     });
   }
+  // new Finder({ groups?: "a,b", extraIps?: "10.0.0.5,10.0.0.6", local?: true })
   explicit Finder(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Finder>(info) {
     if (!LoadNdi()) { Napi::Error::New(info.Env(), g_loadError).ThrowAsJavaScriptException(); return; }
     NDIlib_find_create_t fc{};
     fc.show_local_sources = true;
+    if (info.Length() > 0 && info[0].IsObject()) {
+      auto o = info[0].As<Napi::Object>();
+      if (o.Has("groups") && o.Get("groups").IsString()) groups_ = o.Get("groups").As<Napi::String>().Utf8Value();
+      if (o.Has("extraIps") && o.Get("extraIps").IsString()) ips_ = o.Get("extraIps").As<Napi::String>().Utf8Value();
+      if (o.Has("local")) fc.show_local_sources = o.Get("local").ToBoolean();
+    }
+    fc.p_groups = groups_.empty() ? nullptr : groups_.c_str();
+    fc.p_extra_ips = ips_.empty() ? nullptr : ips_.c_str();
     find_ = g_ndi->find_create_v2(&fc);
   }
   ~Finder() override { if (find_) g_ndi->find_destroy(find_); }
@@ -725,29 +736,51 @@ class Finder : public Napi::ObjectWrap<Finder> {
     for (uint32_t i = 0; i < n; i++) arr.Set(i, srcs[i].p_ndi_name);
     return arr;
   }
+  // list(): [{ name, address }] — address is where the source is, e.g. 192.168.1.20:5961.
+  Napi::Value List(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (!find_) return Napi::Array::New(env, 0);
+    uint32_t n = 0;
+    const NDIlib_source_t* srcs = g_ndi->find_get_current_sources(find_, &n);
+    auto arr = Napi::Array::New(env, n);
+    for (uint32_t i = 0; i < n; i++) {
+      auto o = Napi::Object::New(env);
+      o.Set("name", srcs[i].p_ndi_name ? srcs[i].p_ndi_name : "");
+      o.Set("address", srcs[i].p_url_address ? srcs[i].p_url_address : "");
+      arr.Set(i, o);
+    }
+    return arr;
+  }
   Napi::Value Destroy(const Napi::CallbackInfo& info) {
     if (find_) { g_ndi->find_destroy(find_); find_ = nullptr; }
     return info.Env().Undefined();
   }
+  std::string groups_, ips_;
   NDIlib_find_instance_t find_ = nullptr;
 };
 
-// --- Receiver: background thread pulls video from one NDI source as BGRA/BGRX;
-// JS polls read() for the latest frame (returns null if nothing new). ---
+// --- Receiver: a background thread pulls one NDI source. JS polls read()/readInto() for the newest video frame
+// (null if nothing new) and, when asked for, readAudio() for the audio since the last call. ---
 class Receiver : public Napi::ObjectWrap<Receiver> {
  public:
   static Napi::Function Init(Napi::Env env) {
     return DefineClass(env, "Receiver", {
       InstanceMethod("read", &Receiver::Read),
       InstanceMethod("readInto", &Receiver::ReadInto),
+      InstanceMethod("readAudio", &Receiver::ReadAudio),
+      InstanceMethod("levels", &Receiver::Levels),
       InstanceMethod("stats", &Receiver::Stats),
       InstanceMethod("setTally", &Receiver::SetTally),
+      InstanceMethod("webControl", &Receiver::WebControl),
       InstanceMethod("destroy", &Receiver::Destroy),
     });
   }
-  // new Receiver(fullSourceName, { lowBandwidth?: boolean, format?: 'BGRA' | 'UYVY' })
-  //  format 'UYVY': frames without alpha arrive as UYVY (half the bytes of BGRA, no colour
-  //  conversion in NDI); frames with alpha still arrive as BGRA.
+  // new Receiver(fullSourceName, { lowBandwidth?, format?: 'BGRA' | 'UYVY', audio?, name?, video? })
+  //  format 'UYVY': frames without alpha arrive as UYVY (half the bytes of BGRA, no colour conversion in NDI);
+  //    frames with alpha still arrive as BGRA.
+  //  audio: keep the source's audio for readAudio() and levels(). Without it NDI drops the audio.
+  //  video false: audio only (bandwidth "audio only").
+  //  name: how this receiver shows on the source's side, e.g. "Studio Monitor".
   explicit Receiver(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Receiver>(info) {
     Napi::Env env = info.Env();
     if (!LoadNdi()) { Napi::Error::New(env, g_loadError).ThrowAsJavaScriptException(); return; }
@@ -756,37 +789,44 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
       return;
     }
     name_ = info[0].As<Napi::String>().Utf8Value();
-    bool low = false;
-    bool uyvy = false;
+    bool low = false, uyvy = false, video = true;
     if (info.Length() > 1 && info[1].IsObject()) {
       auto o = info[1].As<Napi::Object>();
       if (o.Has("lowBandwidth")) low = o.Get("lowBandwidth").ToBoolean();
       if (o.Has("format") && o.Get("format").IsString()) uyvy = o.Get("format").As<Napi::String>().Utf8Value() == "UYVY";
+      if (o.Has("audio")) audio_ = o.Get("audio").ToBoolean();
+      if (o.Has("video")) video = o.Get("video").ToBoolean();
+      if (o.Has("name") && o.Get("name").IsString()) recvName_ = o.Get("name").As<Napi::String>().Utf8Value();
     }
     NDIlib_source_t src{};
     src.p_ndi_name = name_.c_str();
     NDIlib_recv_create_v3_t rc{};
     rc.source_to_connect_to = src;
     rc.color_format = uyvy ? NDIlib_recv_color_format_UYVY_BGRA : NDIlib_recv_color_format_BGRX_BGRA;
-    rc.bandwidth = low ? NDIlib_recv_bandwidth_lowest : NDIlib_recv_bandwidth_highest;
+    rc.bandwidth = !video ? NDIlib_recv_bandwidth_audio_only : low ? NDIlib_recv_bandwidth_lowest : NDIlib_recv_bandwidth_highest;
     rc.allow_video_fields = false;
-    rc.p_ndi_recv_name = "Google Meet ISO camera input";
+    rc.p_ndi_recv_name = recvName_.empty() ? nullptr : recvName_.c_str();
     recv_ = g_ndi->recv_create_v3(&rc);
     if (!recv_) { Napi::Error::New(env, "NDI recv_create failed").ThrowAsJavaScriptException(); return; }
+    started_ = std::chrono::steady_clock::now();
     running_ = true;
     worker_ = std::thread([this] { Run(); });
   }
   ~Receiver() override { Shutdown(); }
 
  private:
-  // The worker keeps only the newest NDI frame (no copy); readers copy straight out of it.
+  // The worker keeps only the newest NDI video frame (no copy); readers copy straight out of it. Audio is copied
+  // into per-channel queues, up to a second of it.
   void Run() {
     while (running_) {
       NDIlib_video_frame_v2_t v{};
-      auto t = g_ndi->recv_capture_v2(recv_, &v, nullptr, nullptr, 100);
+      NDIlib_audio_frame_v3_t a{};
+      auto t = g_ndi->recv_capture_v3(recv_, &v, audio_ ? &a : nullptr, nullptr, 100);
+      if (t == NDIlib_frame_type_audio) { TakeAudio(a); g_ndi->recv_free_audio_v3(recv_, &a); continue; }
       if (t != NDIlib_frame_type_video) continue;
       NDIlib_video_frame_v2_t old{};
       bool hadOld = false;
+      auto now = std::chrono::steady_clock::now();
       {
         std::lock_guard<std::mutex> lk(mu_);
         if (held_) {
@@ -797,10 +837,46 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
         held_ = true;
         w_ = v.xres;
         h_ = v.yres;
+        rateN_ = v.frame_rate_N;
+        rateD_ = v.frame_rate_D;
+        fourcc_ = v.FourCC;
+        lastVideo_ = now;
         seq_++;
+        // Frames a second, over the last second or so.
+        if (fpsCount_ == 0) fpsStart_ = now;
+        fpsCount_++;
+        double span = std::chrono::duration<double>(now - fpsStart_).count();
+        if (span >= 1.0) { fps_ = (fpsCount_ - 1) / span; fpsCount_ = 1; fpsStart_ = now; }
       }
       if (hadOld) g_ndi->recv_free_video_v2(recv_, &old);
     }
+  }
+
+  void TakeAudio(const NDIlib_audio_frame_v3_t& a) {
+    if (a.no_channels <= 0 || a.no_samples <= 0) return;
+    // recv_capture_v3 delivers planar float.
+    if (a.FourCC != NDIlib_FourCC_audio_type_FLTP) return;
+    const float* base = reinterpret_cast<const float*>(a.p_data);
+    const size_t stride = static_cast<size_t>(a.channel_stride_in_bytes) / sizeof(float);  // floats between channels
+    std::lock_guard<std::mutex> lk(amu_);
+    if (a.sample_rate != rate_ || a.no_channels != channels_) {
+      rate_ = a.sample_rate;
+      channels_ = a.no_channels;
+      queue_.assign(channels_, std::vector<float>());
+      peaks_.assign(channels_, 0.f);
+    }
+    const size_t keep = static_cast<size_t>(rate_);  // a second
+    for (int c = 0; c < channels_; c++) {
+      const float* p = base + stride * c;
+      auto& q = queue_[c];
+      q.insert(q.end(), p, p + a.no_samples);
+      if (q.size() > keep) q.erase(q.begin(), q.begin() + (q.size() - keep));
+      float pk = peaks_[c];
+      for (int i = 0; i < a.no_samples; i++) pk = std::max(pk, std::fabs(p[i]));
+      peaks_[c] = pk;
+    }
+    lastAudio_ = std::chrono::steady_clock::now();
+    audioSeen_ = true;
   }
 
   static const char* FormatName(NDIlib_FourCC_video_type_e f) {
@@ -867,14 +943,64 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
     return o;
   }
 
+  // readAudio(): { sampleRate, channels, samples, data: Float32Array (planar: all of channel 0, then 1, ...) } | null
+  Napi::Value ReadAudio(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    std::lock_guard<std::mutex> lk(amu_);
+    if (channels_ <= 0 || queue_.empty() || queue_[0].empty()) return env.Null();
+    const size_t n = queue_[0].size();
+    auto data = Napi::Float32Array::New(env, n * channels_);
+    for (int c = 0; c < channels_; c++) {
+      auto& q = queue_[c];
+      std::memcpy(data.Data() + n * c, q.data(), std::min(n, q.size()) * sizeof(float));
+      q.clear();
+    }
+    auto o = Napi::Object::New(env);
+    o.Set("sampleRate", rate_);
+    o.Set("channels", channels_);
+    o.Set("samples", static_cast<double>(n));
+    o.Set("data", data);
+    return o;
+  }
+
+  // levels(): the peak of each channel (0..1) since the last call; [] before any audio.
+  Napi::Value Levels(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    std::lock_guard<std::mutex> lk(amu_);
+    auto arr = Napi::Array::New(env, peaks_.size());
+    for (size_t i = 0; i < peaks_.size(); i++) { arr.Set(static_cast<uint32_t>(i), static_cast<double>(peaks_[i])); peaks_[i] = 0.f; }
+    return arr;
+  }
+
   Napi::Value Stats(const Napi::CallbackInfo& info) {
     auto o = Napi::Object::New(info.Env());
-    std::lock_guard<std::mutex> lk(mu_);
-    o.Set("name", name_);
-    o.Set("frames", static_cast<double>(seq_));
-    o.Set("width", w_);
-    o.Set("height", h_);
+    auto now = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      o.Set("name", name_);
+      o.Set("frames", static_cast<double>(seq_));
+      o.Set("width", w_);
+      o.Set("height", h_);
+      o.Set("frameRate", rateD_ ? static_cast<double>(rateN_) / rateD_ : 0.0);
+      // Measured; 0 once frames have stopped for a second.
+      double since = seq_ ? std::chrono::duration<double>(now - lastVideo_).count() : -1;
+      o.Set("fps", since >= 0 && since < 1.0 ? fps_ : 0.0);
+      o.Set("videoAgeMs", since >= 0 ? since * 1000 : -1.0);
+      o.Set("format", seq_ ? FormatName(fourcc_) : "");
+    }
+    {
+      std::lock_guard<std::mutex> lk(amu_);
+      o.Set("sampleRate", rate_);
+      o.Set("channels", channels_);
+      o.Set("audioAgeMs", audioSeen_ ? std::chrono::duration<double>(now - lastAudio_).count() * 1000 : -1.0);
+    }
     o.Set("connected", recv_ ? g_ndi->recv_get_no_connections(recv_) > 0 : false);
+    o.Set("uptimeMs", std::chrono::duration<double>(now - started_).count() * 1000);
+    if (recv_) {
+      NDIlib_recv_performance_t total{}, dropped{};
+      g_ndi->recv_get_performance(recv_, &total, &dropped);
+      o.Set("dropped", static_cast<double>(dropped.video_frames));
+    }
     return o;
   }
   // setTally(onProgram, onPreview): report tally upstream like a switcher would.
@@ -885,6 +1011,16 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
     t.on_preview = info.Length() > 1 && info[1].ToBoolean();
     g_ndi->recv_set_tally(recv_, &t);
     return info.Env().Undefined();
+  }
+  // webControl(): the source's settings page (a URL), if it has one.
+  Napi::Value WebControl(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (!recv_) return env.Null();
+    const char* url = g_ndi->recv_get_web_control(recv_);
+    if (!url) return env.Null();
+    std::string s = url;
+    g_ndi->recv_free_string(recv_, url);
+    return Napi::String::New(env, s);
   }
   Napi::Value Destroy(const Napi::CallbackInfo& info) {
     Shutdown();
@@ -899,15 +1035,26 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
       recv_ = nullptr;
     }
   }
-  std::string name_;
+  std::string name_, recvName_;
+  bool audio_ = false;
   NDIlib_recv_instance_t recv_ = nullptr;
   std::thread worker_;
   std::atomic<bool> running_{false};
   std::mutex mu_;
   NDIlib_video_frame_v2_t frame_{};  // newest frame, owned until replaced (guarded by mu_)
   bool held_ = false;
-  int w_ = 0, h_ = 0;
+  int w_ = 0, h_ = 0, rateN_ = 0, rateD_ = 0;
+  NDIlib_FourCC_video_type_e fourcc_ = NDIlib_FourCC_video_type_BGRA;
   uint64_t seq_ = 0, readSeq_ = 0;
+  double fps_ = 0;
+  uint64_t fpsCount_ = 0;
+  std::chrono::steady_clock::time_point fpsStart_, lastVideo_, lastAudio_, started_;
+  // Audio, guarded by amu_.
+  std::mutex amu_;
+  int rate_ = 0, channels_ = 0;
+  std::vector<std::vector<float>> queue_;
+  std::vector<float> peaks_;
+  bool audioSeen_ = false;
 };
 
 // receiveAudio(fullSourceName, timeoutMs = 5000): { sampleRate, channels, samples, peak } | null
