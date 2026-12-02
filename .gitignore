@@ -1,3 +1,4 @@
 node_modules/
 *.log
 test/.out/
+native/ndi/build/

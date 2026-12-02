@@ -14,12 +14,15 @@
     "./main/updater": "./src/main/updater.ts",
     "./build": "./build/index.js",
     "./css/*": "./css/*",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./main/ndi": "./src/main/ndi.ts",
+    "./native/*": "./native/*"
   },
   "files": [
     "css",
     "src",
-    "build"
+    "build",
+    "native"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",

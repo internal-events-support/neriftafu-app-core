@@ -10,6 +10,7 @@ What the neriftafu event apps share, so they look and work the same, on Windows 
 | `src/shared/update.ts` | What the updater tells the window |
 | `src/main/platform.ts` | The only place that asks which system the app is on: programs, shells, icons, the app's identity |
 | `src/main/updater.ts` | Updates from GitHub releases: the installer on Windows, the AppImage on Linux |
+| `src/main/ndi.ts`, `native/ndi/` | NDI: the addon (sender, receiver, finder), loading it, and NDI's network settings |
 | `build/index.js` | Copying the stylesheets, esbuild options and the electron-builder config |
 
 ## Rules
@@ -45,6 +46,10 @@ The source is TypeScript, and the app's esbuild bundles it. In the app:
 - `tsconfig.json` sets `"preserveSymlinks": true`.
 - `electron-builder.cjs` exports `builderConfig({...})`. Not `.js`: on Windows, running `electron-builder` next to an `electron-builder.js` runs that file with Windows Script Host instead, which builds nothing.
 - `.gitignore` lists the copied stylesheets.
+
+## NDI
+
+Apps that use NDI build the addon with `buildNdi(appRoot)` from `build/index.js` (it needs `node-gyp` and `node-addon-api` in the app) and load it with `loadNdi`. The headers come from the NDI 6 SDK: on Windows set `NDI_SDK_DIR`, and on Linux run `native/ndi/fetch-sdk-linux.sh <app folder> <sdk folder>`, which also puts `libndi.so` in the app's `build/ndi/` for its Linux packages to carry. Call `useBundledNdi` from the platform layer at startup, so a Linux package finds it.
 
 ## Tests
 

@@ -122,3 +122,78 @@ export function videosFolder(): string {
 export function ownTitleBar(height: number, color = '#383838', symbolColor = '#e8e8e8') {
   return { titleBarStyle: 'hidden' as const, titleBarOverlay: { color, symbolColor, height } };
 }
+
+/**
+ * A folder for an app's own caches and data that needn't follow the user around: %LOCALAPPDATA%\<name> on Windows,
+ * and $XDG_DATA_HOME/<name> (normally ~/.local/share/<name>) on Linux.
+ */
+export function localDataDir(name: string): string {
+  if (isWindows) return path.join(process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local'), name);
+  return path.join(process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share'), name);
+}
+
+/** LibreOffice's command-line program (soffice), or null if it isn't installed. */
+export function findLibreOffice(): string | null {
+  const given = process.env.PRESENTATION_PLAYER_SOFFICE;
+  if (given && fs.existsSync(given)) return given;
+  if (isWindows) {
+    const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')];
+    for (const r of roots) {
+      if (!r) continue;
+      // soffice.com waits until it's done; soffice.exe doesn't always.
+      for (const n of ['soffice.com', 'soffice.exe']) {
+        const p = path.join(r, 'LibreOffice', 'program', n);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+    return null;
+  }
+  return findOnPath('soffice') ?? findOnPath('libreoffice') ?? findExeIn('soffice', '/usr/lib/libreoffice/program', '/opt/libreoffice/program', '/snap/bin');
+}
+
+/**
+ * Has PowerPoint save each slide of a presentation as a picture (1.png, 2.png…, as large as fits width × height) in
+ * `folder`. Resolves to the folder, or to null when PowerPoint isn't there to do it (it's only ever on Windows).
+ * PowerPoint runs without a window, macros off; one someone is using is left open.
+ */
+export function exportWithPowerPoint(pptx: string, folder: string, width: number, height: number): Promise<string | null> {
+  if (!isWindows) return Promise.resolve(null);
+  const script = `
+$ErrorActionPreference = 'Stop'
+try { $app = New-Object -ComObject PowerPoint.Application } catch { exit 3 }
+$open = $app.Visible -ne 0 -or $app.Presentations.Count -gt 0
+$app.AutomationSecurity = 3
+$app.DisplayAlerts = 1
+$p = $app.Presentations.Open($env:PP_FILE, -1, 0, 0)
+try {
+  $w = $p.PageSetup.SlideWidth; $h = $p.PageSetup.SlideHeight
+  $s = [Math]::Min([double]$env:PP_W / $w, [double]$env:PP_H / $h)
+  for ($i = 1; $i -le $p.Slides.Count; $i++) {
+    $p.Slides.Item($i).Export((Join-Path $env:PP_OUT "$i.png"), 'PNG', [int][Math]::Round($w * $s), [int][Math]::Round($h * $s))
+  }
+} finally {
+  $p.Close()
+  if (-not $open) { $app.Quit() }
+}`;
+  fs.mkdirSync(folder, { recursive: true });
+  return new Promise((resolve, reject) => {
+    const c = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      windowsHide: true,
+      env: { ...process.env, PP_FILE: pptx, PP_OUT: folder, PP_W: String(width), PP_H: String(height) },
+    });
+    let err = '';
+    c.stderr.on('data', (d: Buffer) => { err = (err + String(d)).slice(-2000); });
+    c.on('error', () => resolve(null));
+    c.on('exit', (code) => {
+      if (code === 3) resolve(null); // not installed
+      else if (code === 0) resolve(folder);
+      else reject(new Error(err.trim().split('\n')[0] || `PowerPoint stopped (${code})`));
+    });
+  });
+}
+
+/** Ends a process and everything it started, from its id (for programs not started with runShell). */
+export function killTree(pid: number): void {
+  if (isWindows) spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
+  else try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+}

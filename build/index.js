@@ -74,4 +74,25 @@ function merge(a, b) {
   return out;
 }
 
-module.exports = { copyCss, esbuildOptions, builderConfig, SHARED_CSS };
+/**
+ * Builds the NDI addon (native/ndi) for an app and puts it in <app>/build/Release, where loadNdi finds it. Needs the
+ * app to have node-gyp and node-addon-api, and the NDI SDK headers: on Windows from NDI_SDK_DIR or the SDK's usual
+ * folder, on Linux from fetch-sdk-linux.sh, which also puts libndi.so in <app>/build/ndi for the packages to carry.
+ * The addon uses N-API, so the same build loads in Node and Electron.
+ */
+function buildNdi(appRoot) {
+  const { execFileSync } = require('child_process');
+  const src = path.join(CORE, 'native', 'ndi');
+  const gyp = require.resolve('node-gyp/bin/node-gyp.js', { paths: [appRoot] });
+  // node-addon-api is found from the app, wherever the core is installed.
+  const env = { ...process.env, NODE_PATH: [path.join(appRoot, 'node_modules'), process.env.NODE_PATH].filter(Boolean).join(path.delimiter) };
+  execFileSync(process.execPath, [gyp, 'rebuild', `--directory=${src}`], { stdio: 'inherit', env, cwd: src });
+  const to = path.join(appRoot, 'build', 'Release');
+  fs.mkdirSync(to, { recursive: true });
+  fs.copyFileSync(path.join(src, 'build', 'Release', 'neriftafu_ndi.node'), path.join(to, 'neriftafu_ndi.node'));
+}
+
+/** Where fetch-sdk-linux.sh is, for an app's scripts and CI. */
+const NDI_LINUX_SDK_SCRIPT = path.join(CORE, 'native', 'ndi', 'fetch-sdk-linux.sh');
+
+module.exports = { copyCss, esbuildOptions, builderConfig, buildNdi, NDI_LINUX_SDK_SCRIPT, SHARED_CSS };

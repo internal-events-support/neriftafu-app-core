@@ -1,0 +1,144 @@
+// NDI for the apps that send or receive it: the native addon (native/ndi, built into each app with buildNdi from
+// build/index.js), and the network settings NDI reads when it starts.
+//
+// Loading works the same in the main process and in a window with Node, on Windows and Linux. The NDI library
+// itself comes from the NDI runtime on Windows, and from the app's own resources/ndi on Linux (see useBundledNdi).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export interface SenderStats {
+  connections: number;
+  program: boolean;
+  preview: boolean;
+  slate: boolean;
+  dropped: number;
+  sent: number;
+  received?: number;
+  repeated?: number;
+  late?: number;
+  clocked?: boolean;
+  width: number;
+  height: number;
+}
+
+/** Frame layouts the sender takes. BGRX and RGBX are opaque: some receivers show nothing for a source with alpha. */
+export type VideoFormat = 'BGRA' | 'BGRX' | 'RGBA' | 'RGBX' | 'UYVY' | 'UYVA' | 'I420' | 'NV12';
+
+export interface NdiSender {
+  /** Copies the frame and sends it on the sender's own thread. */
+  sendVideo(data: ArrayBuffer | Uint8Array, w: number, h: number, fmt: VideoFormat, stride?: number, fpsN?: number, fpsD?: number): boolean;
+  /** Zero-copy: keeps `data` until a later call hands it back. */
+  sendVideoOwned?(data: ArrayBuffer, w: number, h: number, fmt: VideoFormat, stride?: number, fpsN?: number, fpsD?: number): ArrayBuffer[];
+  reclaim?(): ArrayBuffer[];
+  /** fpsN > 0: sends the latest frame (repeating it when nothing new came) at exactly fpsN/fpsD. 0: sends on each frame. */
+  setCadence(fpsN: number, fpsD: number): boolean;
+  sendAudio(planar: Float32Array, sampleRate: number, channels: number, samplesPerChannel: number): boolean;
+  stats(): SenderStats;
+  destroy(): void;
+}
+
+export interface NdiReceiver {
+  read(): { width: number; height: number; format: 'BGRA' | 'BGRX'; data: ArrayBuffer } | null;
+  readInto?(buf: ArrayBuffer): { width: number; height: number; format: 'BGRA' | 'BGRX'; bytes: number; needed?: number } | null;
+  stats(): { connected: boolean; frames: number; width: number; height: number };
+  setTally(program: boolean, preview: boolean): void;
+  destroy(): void;
+}
+
+export interface Ndi {
+  load(): { ok: boolean; version?: string; error?: string; path?: string };
+  Sender: new (name: string, opts?: { idleMs?: number; groups?: string; slateWidth?: number; slateHeight?: number }) => NdiSender;
+  Receiver: new (name: string, opts?: { lowBandwidth?: boolean; format?: 'BGRA' | 'UYVY' }) => NdiReceiver;
+  Finder: new () => { sources(): string[]; destroy(): void };
+}
+
+/** The addon's file name in an app: build/Release/<this>. */
+export const NDI_ADDON = 'neriftafu_ndi.node';
+
+/**
+ * Loads the addon and the NDI library. `appRoot` is the folder holding the app's package.json (in a packaged app,
+ * resources/app.asar, whose build/Release is unpacked next to it). Returns the addon, or why it couldn't load.
+ */
+export function loadNdi(appRoot: string): { ndi: Ndi | null; error: string } {
+  const candidates = [
+    path.join(appRoot, 'build', 'Release', NDI_ADDON),
+    path.join(appRoot.replace(/app\.asar$/, 'app.asar.unpacked'), 'build', 'Release', NDI_ADDON),
+  ];
+  let error = `The NDI addon isn't there (${candidates[0]})`;
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      // A path known only at run time: bundlers leave this require alone.
+      const ndi = (module.require ?? require)(file) as Ndi;
+      const st = ndi.load();
+      if (st.ok) return { ndi, error: '' };
+      return { ndi: null, error: st.error ?? 'NDI could not start' };
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  return { ndi: null, error };
+}
+
+/** "a, b ,c" as "a,b,c", or null if any of them isn't a host or host:port. */
+export function normaliseDiscovery(servers: string | null | undefined): string | null {
+  const parts = (servers ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const p of parts) {
+    if (!/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$/.test(p)) return null;
+    const port = p.includes(':') ? Number(p.split(':')[1]) : 1;
+    if (port < 1 || port > 65535) return null;
+  }
+  return parts.join(',');
+}
+
+/**
+ * Points this app's NDI at a discovery server and network adapters, without touching other NDI apps. NDI reads its
+ * settings from ndi-config.v1.json, and NDI_CONFIG_DIR has it read the app's copy, which starts from the machine's
+ * own (as NDI Access Manager sets it) so groups, multicast and the rest are kept. Call before NDI loads anywhere:
+ * windows started afterwards inherit it. With nothing to change, the machine's settings are used as they are.
+ * Returns the folder, or null.
+ */
+export function applyNdiConfig(dir: string, discovery: string, nicIps = ''): string | null {
+  const servers = normaliseDiscovery(discovery) ?? '';
+  const ips = nicIps.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!servers && !ips.length) {
+    if (process.env.NDI_CONFIG_DIR === dir) delete process.env.NDI_CONFIG_DIR;
+    return null;
+  }
+  const config = machineConfig() ?? {};
+  const ndi = (config.ndi && typeof config.ndi === 'object' ? config.ndi : (config.ndi = {})) as Record<string, unknown>;
+  if (servers) {
+    const networks = (ndi.networks && typeof ndi.networks === 'object' ? ndi.networks : (ndi.networks = {})) as Record<string, unknown>;
+    networks.discovery = servers;
+  }
+  if (ips.length) {
+    const adapters = (ndi.adapters && typeof ndi.adapters === 'object' ? ndi.adapters : (ndi.adapters = {})) as Record<string, unknown>;
+    adapters.allowed = ips;
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'ndi-config.v1.json'), JSON.stringify(config, null, 2));
+  process.env.NDI_CONFIG_DIR = dir;
+  return dir;
+}
+
+/** The NDI settings this computer already has: the user's own win over the machine's, as they do for NDI. */
+function machineConfig(): Record<string, unknown> | null {
+  const name = 'ndi-config.v1.json';
+  const home = os.homedir();
+  const candidates = [
+    process.env.NDI_CONFIG_DIR ? path.join(process.env.NDI_CONFIG_DIR, name) : '',
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'NDI', name) : '',
+    process.env.ProgramData ? path.join(process.env.ProgramData, 'NDI', name) : '',
+    path.join(home, '.ndi', name),
+  ];
+  for (const file of candidates) {
+    try {
+      if (file && fs.existsSync(file)) {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      }
+    } catch { /* unreadable: the next one, or none */ }
+  }
+  return null;
+}
