@@ -325,3 +325,10 @@ h1, h2, h3, h4 { margin: 0; font-weight: 600; }
 /* ---------- empty state ---------- */
 .empty { display: grid; place-items: center; color: var(--text-2); text-align: center; padding: 40px; }
 
+/* ---------- image icons (kit.ts addImageIcons): masked so they take currentColor ---------- */
+.ico.mask-ico { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; flex: none; }
+.ico.mask-ico > i {
+  display: block; width: 100%; height: 100%;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain;
+}

@@ -5,7 +5,7 @@ What the neriftafu event apps share, so they look and work the same, on Windows 
 | Path | What's in it |
 |---|---|
 | `css/` | The design system: `tokens.css` (colours, type and controls), `settings.css` and `window.css` |
-| `src/ui/kit.ts` | The UI kit: `h()`, the controls, menus, sheets and icons |
+| `src/ui/kit.ts` | The UI kit: `h()`, the controls, menus, sheets and icons. An app can add icons of its own from image files with `addImageIcons` |
 | `src/shared/paths.ts` | File paths for code that runs in a window, which work with Windows and Linux paths alike |
 | `src/shared/update.ts` | What the updater tells the window |
 | `src/main/platform.ts` | The only place that asks which system the app is on: programs, shells, icons, the app's identity |

@@ -11,7 +11,7 @@ type Attrs = Record<string, unknown> & {
 };
 
 /** h('div.card.big', {title:'x'}, child, ...) — tag with optional .classes / #id. */
-export function h<K extends keyof HTMLElementTagNameMap>(sel: K, attrs?: Attrs | Child, ...children: Child[]): HTMLElementTagNameMap[K];
+export function h<K extends keyof HTMLElementTagNameMap>(sel: K | `${K}.${string}` | `${K}#${string}`, attrs?: Attrs | Child, ...children: Child[]): HTMLElementTagNameMap[K];
 export function h(sel: string, attrs?: Attrs | Child, ...children: Child[]): HTMLElement;
 export function h(sel: string, attrs?: Attrs | Child, ...children: Child[]): HTMLElement {
   const m = /^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i.exec(sel) ?? [];
@@ -85,6 +85,8 @@ export const ICONS: Record<string, string> = {
   folder: S('<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.5H13c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>'),
   save: S('<path d="M2.5 3.6c0-.6.5-1.1 1.1-1.1h7.2l2.7 2.7v7.2c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1z"/><path d="M5 2.5v3.2h5V2.5"/><path d="M4.8 13.5V9.6h6.4v3.9"/>'),
   download: S('<path d="M8 2v8.2M4.6 7 8 10.4 11.4 7M2.8 13.6h10.4"/>'),
+  keyboard: S('<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4 6.6h.01M6.4 6.6h.01M8.8 6.6h.01M11.2 6.6h.01M5 9.4h6"/>'),
+  popOut: S('<path d="M9.5 2.5h4v4M13.5 2.5 8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>'),
   refresh: S('<path d="M13.5 8A5.5 5.5 0 1 1 11.8 4M13.5 2v3.3h-3.3"/>'),
   search: S('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/>'),
   monitor: S('<rect x="1.5" y="2.5" width="13" height="9" rx="1.2"/><path d="M5 14h6"/>'),
@@ -160,9 +162,24 @@ export const ICONS: Record<string, string> = {
 /** Icon by name (hand-drawn kit glyphs). */
 export function icon(name: string, cls = ''): HTMLSpanElement {
   const s = h('span.ico');
+  if (MASKED.has(name)) s.className += ' mask-ico';
   if (cls) s.className += ' ' + cls;
   s.innerHTML = ICONS[name] ?? '';
   return s;
+}
+
+const MASKED = new Set<string>();
+
+/**
+ * Adds an app's own icons drawn from image files, by name: { 'mic.outline': 'icons/mic.svg' }. They're shown as a
+ * mask, so they take the text colour like the kit's own, and sized with font-size. A name the kit already has is
+ * replaced.
+ */
+export function addImageIcons(files: Record<string, string>): void {
+  for (const [name, url] of Object.entries(files)) {
+    ICONS[name] = `<i style="-webkit-mask-image:url('${url.replace(/'/g, '%27')}')"></i>`;
+    MASKED.add(name);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -93,6 +93,23 @@ export function reveal(file: string): void {
   else void shell.openPath(path.dirname(file));
 }
 
+/** The system part of a Chrome user agent, for sites that turn away browsers they don't recognise. */
+export function chromeUserAgent(): string {
+  const os = isWindows ? 'Windows NT 10.0; Win64; x64' : isLinux ? 'X11; Linux x86_64' : 'Macintosh; Intel Mac OS X 10_15_7';
+  return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
+}
+
+/**
+ * Has the NDI library found in the app's own folder, where Linux packages carry it (Linux has no NDI runtime to
+ * install). On Windows the NDI runtime installer sets NDI_RUNTIME_DIR_V6. Call before any window loads NDI: windows
+ * started afterwards inherit it.
+ */
+export function useBundledNdi(resourcesDir: string): void {
+  if (process.env.NDI_RUNTIME_DIR_V6) return;
+  const dir = path.join(resourcesDir, 'ndi');
+  if (fs.existsSync(dir)) process.env.NDI_RUNTIME_DIR_V6 = dir;
+}
+
 /** The folder the system keeps a user's videos in, for recordings. */
 export function videosFolder(): string {
   try { return app.getPath('videos'); } catch { return path.join(app.getPath('home'), 'Videos'); }
