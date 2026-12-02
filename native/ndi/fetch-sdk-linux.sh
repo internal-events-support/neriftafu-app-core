@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetches the NDI 6 SDK for Linux, for building an app's NDI addon on Linux.
 #   - its headers go to <sdk folder>/include, which binding.gyp builds against (set NDI_SDK_DIR to it)
-#   - libndi.so goes to <app>/build/ndi/, which the app's Linux packages carry (Linux has no NDI runtime to install)
+#   - libndi.so goes to <app>/ndi-runtime/, which the app's Linux packages carry (Linux has no NDI runtime to install).
+#     Not in build/: node-gyp empties that when it builds.
 # Running it accepts the NDI SDK licence, which the installer prints.
 # bash fetch-sdk-linux.sh <app folder> [sdk folder, default $NDI_SDK_DIR or /tmp/ndi-sdk]
 set -euo pipefail
@@ -23,9 +24,9 @@ header=$(find "$work" -name Processing.NDI.Lib.h | head -n1)
 lib=$(find "$work" -path '*x86_64-linux-gnu*' -name 'libndi.so.6*' -type f | head -n1)
 [ -n "$header" ] && [ -n "$lib" ] || { echo 'The NDI SDK headers or libndi.so are missing' >&2; tail -20 "$work/install.log" >&2; find "$work" -maxdepth 3 >&2; exit 1; }
 
-mkdir -p "$sdk/include" "$root/build/ndi"
+mkdir -p "$sdk/include" "$root/ndi-runtime"
 cp "$(dirname "$header")"/*.h "$sdk/include/"
-cp "$lib" "$root/build/ndi/"
+cp "$lib" "$root/ndi-runtime/"
 # The addon asks for libndi.so.6.
-(cd "$root/build/ndi" && ln -sf "$(basename "$lib")" libndi.so.6)
-echo "NDI SDK headers in $sdk/include, $(basename "$lib") in build/ndi"
+(cd "$root/ndi-runtime" && ln -sf "$(basename "$lib")" libndi.so.6)
+echo "NDI SDK headers in $sdk/include, $(basename "$lib") in ndi-runtime"

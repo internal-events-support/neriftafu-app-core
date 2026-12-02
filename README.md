@@ -49,7 +49,7 @@ The source is TypeScript, and the app's esbuild bundles it. In the app:
 
 ## NDI
 
-Apps that use NDI build the addon with `buildNdi(appRoot)` from `build/index.js` (it needs `node-gyp` and `node-addon-api` in the app) and load it with `loadNdi`. The headers come from the NDI 6 SDK: on Windows set `NDI_SDK_DIR`, and on Linux run `native/ndi/fetch-sdk-linux.sh <app folder> <sdk folder>`, which also puts `libndi.so` in the app's `build/ndi/` for its Linux packages to carry. Call `useBundledNdi` from the platform layer at startup, so a Linux package finds it.
+Apps that use NDI build the addon with `buildNdi(appRoot)` from `build/index.js` (it needs `node-gyp` and `node-addon-api` in the app) and load it with `loadNdi`. The headers come from the NDI 6 SDK: on Windows set `NDI_SDK_DIR`, and on Linux run `native/ndi/fetch-sdk-linux.sh <app folder> <sdk folder>`, which also puts `libndi.so` in the app's `ndi-runtime/` for its Linux packages to carry. Call `useBundledNdi` from the platform layer at startup, so a Linux package finds it.
 
 ## Tests
 

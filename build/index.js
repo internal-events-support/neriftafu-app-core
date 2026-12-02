@@ -77,7 +77,7 @@ function merge(a, b) {
 /**
  * Builds the NDI addon (native/ndi) for an app and puts it in <app>/build/Release, where loadNdi finds it. Needs the
  * app to have node-gyp and node-addon-api, and the NDI SDK headers: on Windows from NDI_SDK_DIR or the SDK's usual
- * folder, on Linux from fetch-sdk-linux.sh, which also puts libndi.so in <app>/build/ndi for the packages to carry.
+ * folder, on Linux from fetch-sdk-linux.sh, which also puts libndi.so in <app>/ndi-runtime for the packages to carry.
  * The addon uses N-API, so the same build loads in Node and Electron.
  */
 function buildNdi(appRoot) {
