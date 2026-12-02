@@ -3,7 +3,7 @@
 // Every app does the same things on Windows and Linux. Where the two systems need different code to do it, the
 // difference lives here, behind one function, and the apps call that function. An app shouldn't test
 // process.platform itself.
-import { app, shell, type FileFilter } from 'electron';
+import { app, shell, type BrowserWindowConstructorOptions, type FileFilter } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -116,11 +116,13 @@ export function videosFolder(): string {
 }
 
 /**
- * Options for a window whose top bar is drawn by the app. Windows and Linux both draw their own window buttons over
- * the right of it, in the bar's colours.
+ * Window options for the system's own window buttons. On Windows the app's top bar is the title bar, and Windows draws
+ * its caption buttons over the right end of it, in the bar's colours (with snap layouts, as every Windows app has). On
+ * Linux the window has the desktop's own title bar and buttons, as every other app there has, and the top bar sits
+ * under it. Pages tell which they have from navigator.windowControlsOverlay (see the kit's nativeFrame).
  */
-export function ownTitleBar(height: number, color = '#383838', symbolColor = '#e8e8e8') {
-  return { titleBarStyle: 'hidden' as const, titleBarOverlay: { color, symbolColor, height } };
+export function ownTitleBar(height: number, color = '#383838', symbolColor = '#e8e8e8'): Pick<BrowserWindowConstructorOptions, 'titleBarStyle' | 'titleBarOverlay'> {
+  return isWindows ? { titleBarStyle: 'hidden', titleBarOverlay: { color, symbolColor, height } } : {};
 }
 
 /**

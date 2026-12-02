@@ -10,6 +10,14 @@ type Attrs = Record<string, unknown> & {
   on?: Partial<Record<keyof HTMLElementEventMap, (e: Event) => void>>;
 };
 
+/**
+ * Whether the system draws this window's title bar (Linux), rather than the page's top bar being it with the system's
+ * buttons over it (Windows). Sets `native-frame` on <html> for the stylesheets.
+ */
+export const nativeFrame: boolean = typeof navigator !== 'undefined' && typeof document !== 'undefined'
+  && !(navigator as Navigator & { windowControlsOverlay?: { visible: boolean } }).windowControlsOverlay?.visible;
+if (typeof document !== 'undefined') document.documentElement.classList.toggle('native-frame', nativeFrame);
+
 /** h('div.card.big', {title:'x'}, child, ...) — tag with optional .classes / #id. */
 export function h<K extends keyof HTMLElementTagNameMap>(sel: K | `${K}.${string}` | `${K}#${string}`, attrs?: Attrs | Child, ...children: Child[]): HTMLElementTagNameMap[K];
 export function h(sel: string, attrs?: Attrs | Child, ...children: Child[]): HTMLElement;
