@@ -43,7 +43,7 @@ The source is TypeScript, and the app's esbuild bundles it. In the app:
 
 - `scripts/build.js` calls `copyCss(root)` and spreads `esbuildOptions` into its esbuild options.
 - `tsconfig.json` sets `"preserveSymlinks": true`.
-- `electron-builder.js` exports `builderConfig({...})`.
+- `electron-builder.cjs` exports `builderConfig({...})`. Not `.js`: on Windows, running `electron-builder` next to an `electron-builder.js` runs that file with Windows Script Host instead, which builds nothing.
 - `.gitignore` lists the copied stylesheets.
 
 ## Tests

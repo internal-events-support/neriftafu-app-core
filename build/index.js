@@ -25,10 +25,11 @@ const esbuildOptions = { preserveSymlinks: true };
 
 /**
  * The electron-builder config for an app: an NSIS installer on Windows, and an AppImage (which updates itself) and a
- * .deb on Linux, published to the app's own GitHub releases.
+ * .deb on Linux, published to the app's own GitHub releases. Put it in the app's electron-builder.cjs (not .js:
+ * Windows would run a .js of that name instead of electron-builder).
  *
  * @param {object} o
- * @param {string} o.appId         e.g. com.neriftafu.sfx-player. Never change it: Windows knows the app by it
+ * @param {string} o.appId        e.g. com.neriftafu.sfx-player. Never change it: Windows knows the app by it
  * @param {string} o.productName   e.g. SFX Player
  * @param {string} o.repo          the GitHub repository under internal-events-support
  * @param {string} o.artifact      the installer's name without extension, e.g. SFX-Player-Setup
