@@ -1,0 +1,44 @@
+{
+  "name": "@neriftafu/app-core",
+  "version": "0.1.0",
+  "description": "What the neriftafu event apps share: the design system, the UI kit, the platform layer and the updater",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "neriftafu",
+  "type": "commonjs",
+  "exports": {
+    "./ui/kit": "./src/ui/kit.ts",
+    "./shared/paths": "./src/shared/paths.ts",
+    "./shared/update": "./src/shared/update.ts",
+    "./main/platform": "./src/main/platform.ts",
+    "./main/updater": "./src/main/updater.ts",
+    "./build": "./build/index.js",
+    "./css/*": "./css/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "css",
+    "src",
+    "build"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "esbuild test/*.test.mjs --bundle --platform=node --format=esm --outdir=test/.out --out-extension:.js=.mjs --log-level=warning && node --test test/.out/*.test.mjs"
+  },
+  "peerDependencies": {
+    "electron": ">=45",
+    "electron-updater": "^6.8.0"
+  },
+  "peerDependenciesMeta": {
+    "electron-updater": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "electron": "^45.3.2",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.25.12",
+    "typescript": "^7.0.2"
+  }
+}
