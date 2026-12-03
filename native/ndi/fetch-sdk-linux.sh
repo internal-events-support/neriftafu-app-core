@@ -3,6 +3,7 @@
 #   - its headers go to <sdk folder>/include, which binding.gyp builds against (set NDI_SDK_DIR to it)
 #   - libndi.so goes to <app>/ndi-runtime/, which the app's Linux packages carry (Linux has no NDI runtime to install).
 #     Not in build/: node-gyp empties that when it builds.
+#   - so does NDI's discovery server (ndi-discovery-server), for an app that runs one; the others leave it out.
 # Running it accepts the NDI SDK licence, which the installer prints.
 # bash fetch-sdk-linux.sh <app folder> [sdk folder, default $NDI_SDK_DIR or /tmp/ndi-sdk]
 set -euo pipefail
@@ -29,4 +30,6 @@ cp "$(dirname "$header")"/*.h "$sdk/include/"
 cp "$lib" "$root/ndi-runtime/"
 # The addon asks for libndi.so.6.
 (cd "$root/ndi-runtime" && ln -sf "$(basename "$lib")" libndi.so.6)
-echo "NDI SDK headers in $sdk/include, $(basename "$lib") in ndi-runtime"
+server=$(find "$work" -path '*x86_64-linux-gnu*' -name 'ndi-discovery-server' -type f | head -n1)
+if [ -n "$server" ]; then install -m 0755 "$server" "$root/ndi-runtime/ndi-discovery-server"; fi
+echo "NDI SDK headers in $sdk/include, $(basename "$lib")${server:+ and ndi-discovery-server} in ndi-runtime"
