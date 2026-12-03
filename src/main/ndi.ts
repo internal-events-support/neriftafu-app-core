@@ -71,6 +71,16 @@ export interface ReceivedAudio {
   data: Float32Array;
 }
 
+/** An NDI routing source: its own name on the network, sending receivers on to whichever source it's set to. */
+export interface NdiRouter {
+  /** Sends receivers to this source (its full name; its address makes it quicker). */
+  change(source: string, url?: string): boolean;
+  /** Routed nowhere. */
+  clear(): boolean;
+  connections(): number;
+  destroy(): void;
+}
+
 export interface NdiReceiver {
   read(): { width: number; height: number; format: 'BGRA' | 'BGRX' | 'UYVY'; data: ArrayBuffer } | null;
   readInto?(buf: ArrayBuffer): { width: number; height: number; format: 'BGRA' | 'BGRX' | 'UYVY'; bytes: number; needed?: number } | null;
@@ -115,6 +125,7 @@ export interface Ndi {
   Sender: new (name: string, opts?: { idleMs?: number; groups?: string; slateWidth?: number; slateHeight?: number }) => NdiSender;
   Receiver: new (name: string, opts?: ReceiverOptions) => NdiReceiver;
   Finder: new (opts?: { groups?: string; extraIps?: string; local?: boolean }) => NdiFinder;
+  Router: new (name: string, opts?: { groups?: string }) => NdiRouter;
 }
 
 /** The addon's file name in an app: build/Release/<this>. */

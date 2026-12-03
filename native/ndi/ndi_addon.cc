@@ -1135,6 +1135,66 @@ Napi::Value ReceiveAudio(const Napi::CallbackInfo& info) {
   return result;
 }
 
+// A routing source (NDI's "Router"): an NDI source of its own that sends whoever connects to it to another source,
+// changed at will. No video passes through here; receivers are moved across by NDI itself.
+class Router : public Napi::ObjectWrap<Router> {
+ public:
+  static Napi::Function Init(Napi::Env env) {
+    return DefineClass(env, "Router", {
+      InstanceMethod("change", &Router::Change),
+      InstanceMethod("clear", &Router::Clear),
+      InstanceMethod("connections", &Router::Connections),
+      InstanceMethod("destroy", &Router::Destroy),
+    });
+  }
+  // new Router(name, { groups?: "a,b" })
+  explicit Router(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Router>(info) {
+    Napi::Env env = info.Env();
+    if (!LoadNdi()) { Napi::Error::New(env, g_loadError).ThrowAsJavaScriptException(); return; }
+    if (info.Length() < 1 || !info[0].IsString()) { Napi::TypeError::New(env, "Router(name)").ThrowAsJavaScriptException(); return; }
+    name_ = info[0].As<Napi::String>().Utf8Value();
+    if (info.Length() > 1 && info[1].IsObject()) {
+      auto o = info[1].As<Napi::Object>();
+      if (o.Has("groups") && o.Get("groups").IsString()) groups_ = o.Get("groups").As<Napi::String>().Utf8Value();
+    }
+    NDIlib_routing_create_t rc{};
+    rc.p_ndi_name = name_.c_str();
+    rc.p_groups = groups_.empty() ? nullptr : groups_.c_str();
+    route_ = g_ndi->routing_create(&rc);
+    if (!route_) Napi::Error::New(env, "The NDI router output could not be made").ThrowAsJavaScriptException();
+  }
+  ~Router() override { Shutdown(); }
+
+ private:
+  // change(sourceName, url?): those connected (and connecting) are sent to that source.
+  Napi::Value Change(const Napi::CallbackInfo& info) {
+    if (!route_ || info.Length() < 1 || !info[0].IsString()) return Napi::Boolean::New(info.Env(), false);
+    target_ = info[0].As<Napi::String>().Utf8Value();
+    url_ = info.Length() > 1 && info[1].IsString() ? info[1].As<Napi::String>().Utf8Value() : "";
+    NDIlib_source_t src{};
+    src.p_ndi_name = target_.c_str();
+    src.p_url_address = url_.empty() ? nullptr : url_.c_str();
+    return Napi::Boolean::New(info.Env(), g_ndi->routing_change(route_, &src));
+  }
+  // clear(): routed nowhere (receivers see nothing).
+  Napi::Value Clear(const Napi::CallbackInfo& info) {
+    return Napi::Boolean::New(info.Env(), route_ ? g_ndi->routing_clear(route_) : false);
+  }
+  // connections(): how many receivers are connected to this output.
+  Napi::Value Connections(const Napi::CallbackInfo& info) {
+    return Napi::Number::New(info.Env(), route_ ? g_ndi->routing_get_no_connections(route_, 0) : 0);
+  }
+  Napi::Value Destroy(const Napi::CallbackInfo& info) {
+    Shutdown();
+    return info.Env().Undefined();
+  }
+  void Shutdown() {
+    if (route_) { g_ndi->routing_destroy(route_); route_ = nullptr; }
+  }
+  NDIlib_routing_instance_t route_ = nullptr;
+  std::string name_, groups_, target_, url_;
+};
+
 Napi::Object InitModule(Napi::Env env, Napi::Object exports) {
   exports.Set("load", Napi::Function::New(env, Load));
   exports.Set("receiveAudio", Napi::Function::New(env, ReceiveAudio));
@@ -1143,6 +1203,7 @@ Napi::Object InitModule(Napi::Env env, Napi::Object exports) {
   exports.Set("Sender", Sender::Init(env));
   exports.Set("Finder", Finder::Init(env));
   exports.Set("Receiver", Receiver::Init(env));
+  exports.Set("Router", Router::Init(env));
   return exports;
 }
 
