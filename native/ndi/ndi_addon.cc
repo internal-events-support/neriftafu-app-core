@@ -821,8 +821,10 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
     while (running_) {
       NDIlib_video_frame_v2_t v{};
       NDIlib_audio_frame_v3_t a{};
-      auto t = g_ndi->recv_capture_v3(recv_, &v, audio_ ? &a : nullptr, nullptr, 100);
+      NDIlib_metadata_frame_t m{};
+      auto t = g_ndi->recv_capture_v3(recv_, &v, audio_ ? &a : nullptr, &m, 100);
       if (t == NDIlib_frame_type_audio) { TakeAudio(a); g_ndi->recv_free_audio_v3(recv_, &a); continue; }
+      if (t == NDIlib_frame_type_metadata) { TakeMetadata(m); g_ndi->recv_free_metadata(recv_, &m); continue; }
       if (t != NDIlib_frame_type_video) continue;
       NDIlib_video_frame_v2_t old{};
       bool hadOld = false;
@@ -840,6 +842,7 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
         rateN_ = v.frame_rate_N;
         rateD_ = v.frame_rate_D;
         fourcc_ = v.FourCC;
+        frameFormat_ = v.frame_format_type;
         lastVideo_ = now;
         seq_++;
         // Frames a second, over the last second or so.
@@ -850,6 +853,22 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
       }
       if (hadOld) g_ndi->recv_free_video_v2(recv_, &old);
     }
+  }
+
+  // The source echoes its tally to every receiver: <ndi_tally_echo on_program="true" on_preview="false"/>.
+  void TakeMetadata(const NDIlib_metadata_frame_t& m) {
+    if (!m.p_data) return;
+    std::string s = m.p_data;
+    if (s.find("<ndi_tally_echo") == std::string::npos) return;
+    auto flag = [&](const char* name) {
+      auto p = s.find(name);
+      if (p == std::string::npos) return false;
+      auto q = s.find('"', p);
+      return q != std::string::npos && s.compare(q + 1, 4, "true") == 0;
+    };
+    tallyProgram_ = flag("on_program");
+    tallyPreview_ = flag("on_preview");
+    tallySeen_ = true;
   }
 
   void TakeAudio(const NDIlib_audio_frame_v3_t& a) {
@@ -987,6 +1006,18 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
       o.Set("fps", since >= 0 && since < 1.0 ? fps_ : 0.0);
       o.Set("videoAgeMs", since >= 0 ? since * 1000 : -1.0);
       o.Set("format", seq_ ? FormatName(fourcc_) : "");
+      // progressive, interleaved (both fields in one frame), field0 or field1.
+      const char* ff = frameFormat_ == NDIlib_frame_format_type_interleaved ? "interleaved"
+                     : frameFormat_ == NDIlib_frame_format_type_field_0 ? "field0"
+                     : frameFormat_ == NDIlib_frame_format_type_field_1 ? "field1" : "progressive";
+      o.Set("frameFormat", ff);
+    }
+    // The tally the source says it has (from any receiver, e.g. a switcher), once it has said.
+    if (tallySeen_) {
+      auto tally = Napi::Object::New(info.Env());
+      tally.Set("program", tallyProgram_.load());
+      tally.Set("preview", tallyPreview_.load());
+      o.Set("tally", tally);
     }
     {
       std::lock_guard<std::mutex> lk(amu_);
@@ -1045,6 +1076,8 @@ class Receiver : public Napi::ObjectWrap<Receiver> {
   bool held_ = false;
   int w_ = 0, h_ = 0, rateN_ = 0, rateD_ = 0;
   NDIlib_FourCC_video_type_e fourcc_ = NDIlib_FourCC_video_type_BGRA;
+  NDIlib_frame_format_type_e frameFormat_ = NDIlib_frame_format_type_progressive;
+  std::atomic<bool> tallyProgram_{false}, tallyPreview_{false}, tallySeen_{false};
   uint64_t seq_ = 0, readSeq_ = 0;
   double fps_ = 0;
   uint64_t fpsCount_ = 0;

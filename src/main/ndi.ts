@@ -57,6 +57,10 @@ export interface ReceiverStats {
   audioAgeMs?: number;
   uptimeMs?: number;
   dropped?: number;
+  /** How the newest frame is laid out: interlaced sources come as 'interleaved' (or as single fields). */
+  frameFormat?: 'progressive' | 'interleaved' | 'field0' | 'field1';
+  /** The tally the source echoes (set by whichever receivers light it), once it has sent one. */
+  tally?: { program: boolean; preview: boolean };
 }
 
 export interface ReceivedAudio {
